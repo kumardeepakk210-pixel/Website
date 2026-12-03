@@ -815,8 +815,8 @@
 
     /**
      * OFFERS SYSTEM NOTE:
-     * Promotional offers and coupons are loaded dynamically from the Supabase
-     * 'coupons' database table via window.WishRiteCoupons (see js/coupons.js).
+     * Promotional offers and promo codes are loaded dynamically from Supabase
+     * ('promo_codes' via /api/promos/*) using window.WishRiteCoupons (see js/coupons.js).
      * No hardcoded sample or promotional data is stored here.
      */
     const LIVE_OFFERS = {

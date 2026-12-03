@@ -102,7 +102,7 @@ function getCheckoutTotals(paymentMethod = 'prepaid', forcedPoints = null, force
     }
 
     let shipping = getShippingFee(subtotal, cart);
-    if (appliedCoupon && appliedCoupon.discountType === 'free_shipping') {
+    if (appliedCoupon && (appliedCoupon.discountType === 'free_shipping' || appliedCoupon.isFreeShipping)) {
         shipping = 0;
     }
 
@@ -263,7 +263,10 @@ function renderCouponBoxHTML(context = 'checkout') {
     const inputId = `${context}-coupon-input`;
     const msgId = `${context}-coupon-msg`;
 
-    if (applied && applied.discountAmount > 0) {
+    if (applied && (applied.discountAmount > 0 || applied.isFreeShipping)) {
+        const savedLabel = applied.isFreeShipping
+            ? 'Free Shipping Unlocked'
+            : `You saved ${formatPrice(applied.discountAmount)}`;
         return `
             <div class="wishrite-coupon-box" id="${context}-coupon-box">
                 <div class="wishrite-coupon-box-header">
@@ -275,12 +278,12 @@ function renderCouponBoxHTML(context = 'checkout') {
                         <span style="font-size:1.1rem;color:#2E7D32;">✓</span>
                         <div>
                             <span class="wishrite-coupon-applied-code">${escapeWishriteHtml(applied.code)}</span>
-                            <div class="wishrite-coupon-applied-saved">You saved ${formatPrice(applied.discountAmount)}</div>
+                            <div class="wishrite-coupon-applied-saved">${savedLabel}</div>
                         </div>
                     </div>
                     <button type="button" class="wishrite-coupon-remove-btn" onclick="removeWishriteCoupon('${context}')">Remove</button>
                 </div>
-                <div id="${msgId}" class="wishrite-coupon-msg success" style="margin-top:6px;">${escapeWishriteHtml(applied.message || 'Coupon applied successfully.')}</div>
+                <div id="${msgId}" class="wishrite-coupon-msg success" style="margin-top:6px;">${escapeWishriteHtml(applied.message || 'Promo applied successfully.')}</div>
             </div>
         `;
     }
@@ -374,7 +377,7 @@ async function applyWishriteCoupon(context = 'checkout', directCode = null) {
 
         if (!result.valid) {
             if (msgEl) {
-                msgEl.textContent = result.message || 'Invalid or expired coupon.';
+                msgEl.textContent = result.error || result.message || 'Invalid or expired promo code.';
                 msgEl.className = 'wishrite-coupon-msg error';
                 msgEl.style.display = 'block';
             }
@@ -509,6 +512,16 @@ async function openWishriteAvailableCouponsModal(context = 'checkout') {
     const listEl = document.getElementById('wishrite-available-offers-list');
     if (!listEl) return;
 
+    if (offers.serviceUnavailable) {
+        listEl.innerHTML = `
+            <div style="text-align:center;padding:28px 16px;">
+                <p style="font-size:1rem;color:#C62828;font-weight:600;margin-bottom:8px;">Offers Temporarily Unavailable</p>
+                <p style="font-size:0.85rem;color:var(--wr-text-muted);">${escapeWishriteHtml(offers.error || 'Promotional offers are temporarily unavailable. Please try again shortly.')}</p>
+            </div>
+        `;
+        return;
+    }
+
     if (offers.length === 0) {
         listEl.innerHTML = `
             <div style="text-align:center;padding:32px 16px;">
@@ -522,36 +535,46 @@ async function openWishriteAvailableCouponsModal(context = 'checkout') {
     const applied = (typeof WishRiteCoupons !== 'undefined') ? WishRiteCoupons.getAppliedCoupon() : null;
 
     listEl.innerHTML = offers.map((offer, idx) => {
-        const isEligible = offer.isEligible === true;
+        const isEligible = offer.eligible_for_cart !== false && offer.isEligible !== false;
         const isBest = idx === 0 && offers.length > 1 && isEligible;
+        const isInviteOnly = Boolean(offer.is_invite_only || offer.visibility === 'invite_only');
         const isCurrentlyApplied = applied && applied.code === offer.code;
+        const ineligibleReason = offer.eligibility_reason || offer.ineligibleReason || '';
         const discountText = offer.discount_type === 'percentage'
             ? `${offer.discount_value}% OFF`
             : (offer.discount_type === 'free_shipping' ? 'FREE SHIPPING' : `₹${Number(offer.discount_value).toLocaleString('en-IN')} OFF`);
+        const scopeLabel = offer.scope === 'jewellery'
+            ? ' • Silver Jewellery only'
+            : (offer.scope === 'occasion'
+                ? ' • Festive Collection only'
+                : (offer.scope === 'collection' && offer.eligible_collection
+                    ? ` • ${escapeWishriteHtml(offer.eligible_collection)}`
+                    : (offer.scope === 'category' ? ' • Selected Categories' : (offer.scope === 'product' ? ' • Selected Products' : ''))));
 
         return `
-            <div class="wishrite-offer-card ${isBest ? 'best-offer' : ''}" style="${!isEligible ? 'opacity:0.88;border-style:dashed;' : ''}">
-                <div style="flex:1;">
+            <div class="wishrite-offer-card ${isBest ? 'best-offer' : ''} ${!isEligible ? 'is-ineligible' : ''}">
+                <div style="flex:1;min-width:0;">
                     <div class="wishrite-offer-badge-row">
                         <span class="wishrite-offer-badge ${isBest ? 'best' : ''}">
                             ${isBest ? '★ BEST OFFER' : discountText}
                         </span>
+                        ${isInviteOnly ? '<span class="wishrite-offer-badge invite">INVITE ONLY</span>' : ''}
                         <span class="wishrite-offer-code-tag">${escapeWishriteHtml(offer.code)}</span>
                     </div>
                     <p class="wishrite-offer-desc">${escapeWishriteHtml(offer.description || `Get ${discountText} on eligible orders.`)}</p>
                     <div class="wishrite-offer-terms">
-                        ${offer.minimum_order_value > 0 ? `Min. order ₹${Number(offer.minimum_order_value).toLocaleString('en-IN')}` : 'No minimum order'}
+                        ${offer.minimum_order_value > 0 ? `Min. eligible ₹${Number(offer.minimum_order_value).toLocaleString('en-IN')}` : 'No minimum order'}
                         ${offer.maximum_discount ? ` • Up to ₹${Number(offer.maximum_discount).toLocaleString('en-IN')}` : ''}
                         ${offer.first_order_only ? ' • First order only' : ''}
-                        ${offer.scope === 'jewellery' ? ' • Silver Jewellery only' : (offer.scope === 'occasion' ? ' • Festive Collection only' : '')}
+                        ${scopeLabel}
                     </div>
-                    ${!isEligible && offer.ineligibleReason ? `
+                    ${!isEligible && ineligibleReason ? `
                         <div style="font-size:0.8rem;color:#C62828;font-weight:600;margin-top:5px;">
-                            ${escapeWishriteHtml(offer.ineligibleReason)}
+                            ${escapeWishriteHtml(ineligibleReason)}
                         </div>
                     ` : ''}
                 </div>
-                <div style="margin-left:12px;text-align:right;">
+                <div class="wishrite-offer-action-col">
                     ${isCurrentlyApplied ? `
                         <span style="font-size:0.85rem;color:#2E7D32;font-weight:700;">✓ Applied</span>
                     ` : (isEligible ? `
@@ -559,7 +582,7 @@ async function openWishriteAvailableCouponsModal(context = 'checkout') {
                             APPLY
                         </button>
                     ` : `
-                        <button type="button" class="btn btn-outline btn-sm wishrite-offer-apply-btn" style="opacity:0.5;cursor:not-allowed;" title="${escapeWishriteHtml(offer.ineligibleReason || 'Not eligible')}" disabled>
+                        <button type="button" class="btn btn-outline btn-sm wishrite-offer-apply-btn" style="opacity:0.5;cursor:not-allowed;" title="${escapeWishriteHtml(ineligibleReason || 'Not eligible')}" disabled>
                             APPLY
                         </button>
                     `)}
@@ -1711,11 +1734,26 @@ async function proceedToRazorpayPayment(internalOrderId) {
                 color: '#28212C'
             },
             modal: {
-                ondismiss: function () {
+                ondismiss: async function () {
                     isCreatingRazorpayOrder = false;
                     if (window.wishritePendingCheckout?.is_completed) {
                         return;
                     }
+                    try {
+                        const releasedOrderId = window.wishritePendingCheckout?.internal_order_id || orderIdToVerify;
+                        if (releasedOrderId) {
+                            fetch('/api/orders/payment-failed', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    internal_order_id: releasedOrderId,
+                                    razorpay_order_id: razorpayOrderId,
+                                    reason: 'dismissed'
+                                })
+                            }).catch(() => {});
+                        }
+                        window.wishritePendingCheckout = null;
+                    } catch (_) {}
                     if (submitButton) {
                         submitButton.disabled = false;
                         submitButton.innerHTML = 'Continue to Secure Payment';
@@ -1903,6 +1941,22 @@ async function proceedToRazorpayPayment(internalOrderId) {
                 description: failureResponse.error?.description,
                 reason: failureResponse.error?.reason
             });
+
+            try {
+                const failedOrderId = window.wishritePendingCheckout?.internal_order_id || orderIdToVerify;
+                if (failedOrderId) {
+                    fetch('/api/orders/payment-failed', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            internal_order_id: failedOrderId,
+                            razorpay_order_id: razorpayOrderId,
+                            reason: failureResponse.error?.description || 'payment_failed'
+                        })
+                    }).catch(() => {});
+                }
+                window.wishritePendingCheckout = null;
+            } catch (_) {}
 
             if (submitButton) {
                 submitButton.disabled = false;
@@ -2109,7 +2163,7 @@ async function submitWishriteCustomerCheckout(event) {
                         submitButton.disabled = false;
                         submitButton.innerHTML = 'Continue to Secure Payment';
                     }
-                    showCheckoutFormError(validation.message || 'The applied coupon is no longer valid for this order.');
+                    showCheckoutFormError(validation.error || validation.message || 'The applied promo code is no longer valid for this order.');
                     updateWishriteCheckoutTotals(paymentMethod);
                     return;
                 }
@@ -2169,6 +2223,7 @@ async function submitWishriteCustomerCheckout(event) {
                 };
             }),
             payment_method: paymentMethod,
+            promo_code: appliedCoupon ? appliedCoupon.code : null,
             coupon_code: appliedCoupon ? appliedCoupon.code : null,
             points_redeemed: pointsToRedeem,
             points_discount: 0,

@@ -39,6 +39,11 @@ module.exports = async function handler(req, res) {
             return await checkout.handleCheckoutVerifyPayment(req, res);
         }
 
+        // 2b. Safe Payment Failure / Abandonment Hook: POST /api/orders/payment-failed or /api/orders/release-promo
+        if ((subPath === '/payment-failed' || subPath === '/release-promo') && method === 'POST') {
+            return await checkout.handleCheckoutPaymentFailed(req, res);
+        }
+
         // 3. Safe Configuration Diagnostic Check: GET /api/orders/config-status
         if ((subPath === '/config-status' || subPath === '/gateway-status') && method === 'GET') {
             return res.status(200).json({

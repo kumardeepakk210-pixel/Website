@@ -16,6 +16,16 @@ import {
     dbUpdate
 } from './supabase-client.js';
 import { attributeOrderToInfluencer } from './influencers.js';
+import {
+    resolveVerifiedCustomerContext,
+    resolveOrderItemsAuthoritatively,
+    reservePromoUsage,
+    redeemPromoUsage,
+    releasePromoUsage,
+    calculateServerShipping,
+    calculateServerCodCharge,
+    roundCurrency
+} from './promo-codes.js';
 
 // Server-side Razorpay configuration (NEVER expose to frontend)
 export function getRazorpayCredentials() {
@@ -176,179 +186,7 @@ export async function fetchRazorpayPayment(paymentId) {
     return await res.json();
 }
 
-/**
- * Resolve product details from trusted server database or authoritative fallback
- */
-async function resolveProductDetails(item) {
-    const rawId = item.id || item.inventory_id || item.productId || item.product_id;
-    const rawCode = item.product_code || item.productCode || item.sku;
-
-    let dbProduct = null;
-    try {
-        if (rawId) {
-            const rows = await dbQuery('inventory', `id=eq.${encodeURIComponent(rawId)}&limit=1`);
-            if (Array.isArray(rows) && rows.length > 0) dbProduct = rows[0];
-        }
-        if (!dbProduct && rawCode) {
-            const rows = await dbQuery('inventory', `product_code=eq.${encodeURIComponent(rawCode)}&limit=1`);
-            if (Array.isArray(rows) && rows.length > 0) dbProduct = rows[0];
-        }
-    } catch (e) {
-        console.warn('[Checkout] Inventory lookup query notice:', e.message);
-    }
-
-    let authoritativePrice = 0;
-    let productName = item.name || item.product_name || 'WishRite Jewellery';
-    let productCode = rawCode || '';
-    let inventoryId = rawId || null;
-    let isOccasion = false;
-    let stockQty = 999;
-
-    if (dbProduct) {
-        authoritativePrice = Number(dbProduct.selling_price) || 0;
-        productName = dbProduct.product_name || productName;
-        productCode = dbProduct.product_code || productCode;
-        inventoryId = dbProduct.id || inventoryId;
-        stockQty = dbProduct.stock_quantity !== undefined && dbProduct.stock_quantity !== null
-            ? Number(dbProduct.stock_quantity)
-            : 999;
-        const cat = (dbProduct.category || '').toLowerCase();
-        const catType = (dbProduct.catalog_type || '').toLowerCase();
-        isOccasion = Boolean(dbProduct.occasion_slug || cat.includes('saree') || catType.includes('occasion'));
-    } else {
-        // Fallback: strictly sanitize client-provided values, ensuring positive integer amounts
-        const clientPrice = Number(item.sellingPrice !== undefined ? item.sellingPrice : (item.price || item.unit_price || 0));
-        authoritativePrice = clientPrice > 0 ? clientPrice : 999;
-        if (item.category && item.category.toLowerCase().includes('occasion')) {
-            isOccasion = true;
-        }
-    }
-
-    const qty = Math.max(1, Math.min(10, parseInt(item.qty || item.quantity || 1, 10) || 1));
-
-    if (stockQty <= 0) {
-        const err = new Error(`Product "${productName}" is currently out of stock.`);
-        err.statusCode = 400;
-        throw err;
-    }
-
-    if (qty > stockQty) {
-        const err = new Error(`Only ${stockQty} unit(s) of "${productName}" are available in stock.`);
-        err.statusCode = 400;
-        throw err;
-    }
-
-    return {
-        inventory_id: inventoryId,
-        product_code: productCode,
-        product_name: productName,
-        unit_price: authoritativePrice,
-        quantity: qty,
-        line_total: Math.round(authoritativePrice * qty),
-        size: item.size || null,
-        isOccasion
-    };
-}
-
-/**
- * Server-authoritative shipping fee computation
- */
-function calculateServerShipping(items, subtotal, isFreeShippingCoupon = false) {
-    if (isFreeShippingCoupon) return 0;
-    const hasOnlyOccasion = items.length > 0 && items.every(i => i.isOccasion);
-    if (hasOnlyOccasion) {
-        return subtotal >= 199 ? 0 : 49;
-    }
-    // Silver Jewellery or Mixed Cart
-    return subtotal >= 2999 ? 0 : 99;
-}
-
-/**
- * Server-authoritative COD charge computation
- */
-function calculateServerCodCharge(items, paymentMethod) {
-    if (paymentMethod !== 'cod') return 0;
-    const hasOnlyOccasion = items.length > 0 && items.every(i => i.isOccasion);
-    return hasOnlyOccasion ? 0 : 50;
-}
-
-/**
- * Server-authoritative coupon validation
- */
-async function validateServerCoupon(code, subtotal) {
-    if (!code) return { discount: 0, isFreeShipping: false, coupon: null };
-    const cleanCode = String(code).trim().toUpperCase();
-
-    let couponRecord = null;
-    try {
-        const rows = await dbQuery('coupons', `code=eq.${encodeURIComponent(cleanCode)}&is_active=eq.true&limit=1`);
-        if (Array.isArray(rows) && rows.length > 0) couponRecord = rows[0];
-    } catch (e) {
-        console.warn('[Checkout] Coupon query notice:', e.message);
-    }
-
-    if (!couponRecord) {
-        // Built-in standard coupons fallback
-        if (cleanCode === 'WISHRITE10' || cleanCode === 'WELCOME10') {
-            const disc = Math.round(subtotal * 0.10);
-            return {
-                discount: disc,
-                isFreeShipping: false,
-                coupon: {
-                    id: null,
-                    code: cleanCode,
-                    discount_type: 'percentage',
-                    discount_value: 10
-                }
-            };
-        }
-        if (cleanCode === 'FREESHIP') {
-            return {
-                discount: 0,
-                isFreeShipping: true,
-                coupon: {
-                    id: null,
-                    code: cleanCode,
-                    discount_type: 'free_shipping',
-                    discount_value: 0
-                }
-            };
-        }
-        return { discount: 0, isFreeShipping: false, coupon: null };
-    }
-
-    const minVal = Number(couponRecord.minimum_order_value || 0);
-    if (minVal > 0 && subtotal < minVal) {
-        return {
-            discount: 0,
-            isFreeShipping: false,
-            coupon: null,
-            error: `Minimum order value of ₹${minVal} required for coupon ${cleanCode}.`
-        };
-    }
-
-    let discountAmount = 0;
-    let isFreeShipping = false;
-    const discountType = couponRecord.discount_type;
-    const discountVal = Number(couponRecord.discount_value || 0);
-
-    if (discountType === 'percentage') {
-        discountAmount = Math.round((subtotal * discountVal) / 100);
-        if (couponRecord.maximum_discount && Number(couponRecord.maximum_discount) > 0) {
-            discountAmount = Math.min(discountAmount, Number(couponRecord.maximum_discount));
-        }
-    } else if (discountType === 'fixed') {
-        discountAmount = Math.min(subtotal, discountVal);
-    } else if (discountType === 'free_shipping') {
-        isFreeShipping = true;
-    }
-
-    return {
-        discount: discountAmount,
-        isFreeShipping,
-        coupon: couponRecord
-    };
-}
+// Shipping, COD, and authoritative item/promo pricing are handled by backend/promo-codes.js
 
 /**
  * POST /api/orders/checkout or POST /api/checkout/create-order
@@ -395,52 +233,68 @@ export async function handleCheckoutCreateOrder(req, res) {
             return res.status(400).json({ success: false, error: 'Your cart is empty. Please add items to checkout.' });
         }
 
-        // 3. Resolve & validate every line item against database/authoritative pricing
-        const resolvedItems = [];
-        let serverSubtotal = 0;
-
-        for (const it of items) {
-            const resolved = await resolveProductDetails(it);
-            resolvedItems.push(resolved);
-            serverSubtotal += resolved.line_total;
+        // 3. Resolve & validate every line item strictly from database inventory
+        const itemsResult = await resolveOrderItemsAuthoritatively(items);
+        if (itemsResult.error) {
+            return res.status(itemsResult.statusCode || 400).json({ success: false, error: itemsResult.error });
         }
+
+        const resolvedItems = itemsResult.resolvedItems;
+        const serverSubtotal = itemsResult.subtotal;
 
         if (serverSubtotal <= 0) {
             return res.status(400).json({ success: false, error: 'Calculated order subtotal must be greater than zero.' });
         }
 
-        // 4. Server-authoritative Coupon validation
-        const couponCode = body.coupon_code || body.coupon?.code || null;
-        const couponResult = await validateServerCoupon(couponCode, serverSubtotal);
-        if (couponResult.error) {
-            return res.status(400).json({ success: false, error: couponResult.error });
+        // 4. Generate Order IDs early so promo usage reservation binds to this order_id
+        const internalOrderId = randomUUID();
+        const orderNumber = `ORD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+
+        // 5. Server-verified Customer Context & Dynamic Promo Validation + Atomic Reservation
+        const verifiedContext = await resolveVerifiedCustomerContext(req);
+        const promoCode = body.promo_code || body.coupon_code || body.promo?.code || body.coupon?.code || null;
+
+        let promoResult = null;
+        if (promoCode && String(promoCode).trim()) {
+            promoResult = await reservePromoUsage({
+                code: promoCode,
+                orderId: internalOrderId,
+                resolvedItems,
+                verifiedContext,
+                contactEmail: email,
+                contactPhone: phone
+            });
+
+            if (!promoResult.valid) {
+                return res.status(promoResult.statusCode || 400).json({
+                    success: false,
+                    serviceUnavailable: Boolean(promoResult.serviceUnavailable),
+                    error: promoResult.error || 'Promo code could not be applied.'
+                });
+            }
         }
 
-        const couponDiscount = couponResult.discount || 0;
-        const isFreeShipping = couponResult.isFreeShipping || false;
+        const promoDiscount = promoResult ? Number(promoResult.discountAmount || 0) : 0;
+        const isFreeShipping = promoResult ? Boolean(promoResult.isFreeShipping) : false;
 
-        // 5. Server-authoritative Shipping and COD fee
+        // 6. Server-authoritative Shipping and COD fee
         const serverShipping = calculateServerShipping(resolvedItems, serverSubtotal, isFreeShipping);
         const serverCodCharge = calculateServerCodCharge(resolvedItems, paymentMethod);
 
-        // 6. Points / Wallet deductions (if applicable)
+        // 7. Points / Wallet deductions (if applicable)
         const pointsRedeemed = Math.max(0, Number(body.points_redeemed || 0));
         const pointsDiscount = Math.max(0, Number(body.points_discount || 0));
         const walletUsed = Math.max(0, Number(body.wallet_amount_used || 0));
 
-        // 7. Calculate final server grand total
-        const basePayable = Math.max(0, serverSubtotal - couponDiscount + serverShipping + serverCodCharge);
-        const finalGrandTotal = Math.max(0, basePayable - pointsDiscount - walletUsed);
+        // 8. Calculate final server grand total (clamped >= 0)
+        const basePayable = Math.max(0, serverSubtotal - promoDiscount + serverShipping + serverCodCharge);
+        const finalGrandTotal = roundCurrency(Math.max(0, basePayable - pointsDiscount - walletUsed));
 
-        // 8. Generate order IDs
-        const internalOrderId = randomUUID();
-        const orderNumber = `ORD-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
-
-        // 9. Prepare Order Record
+        // 9. Prepare Order Record matching verified Supabase schema
+        const nowIso = new Date().toISOString();
         const orderPayload = {
             id: internalOrderId,
             order_number: orderNumber,
-            user_id: body.user_id || customer.user_id || null,
             customer_name: name,
             customer_phone: phone,
             customer_email: email,
@@ -450,27 +304,19 @@ export async function handleCheckoutCreateOrder(req, res) {
             customer_country: 'India',
             customer_pin: pin,
             subtotal: serverSubtotal,
-            discount: couponDiscount,
+            discount: promoDiscount,
+            promo_code_id: promoResult?.promo?.id || null,
+            promo_code: promoResult?.promo?.code || null,
+            promo_discount_amount: promoDiscount,
             shipping_charge: serverShipping,
-            cod_charge: serverCodCharge,
             tax: 0,
             grand_total: finalGrandTotal,
             currency: 'INR',
             payment_method: paymentMethod,
             payment_status: 'pending',
             order_status: paymentMethod === 'cod' ? 'confirmed' : 'pending',
-            coupon_code: couponResult.coupon?.code || null,
-            coupon_id: couponResult.coupon?.id || null,
-            discount_type: couponResult.coupon?.discount_type || null,
-            discount_value: couponResult.coupon?.discount_value || null,
-            coupon_discount_amount: couponDiscount,
-            subtotal_before_discount: serverSubtotal,
-            final_amount: finalGrandTotal,
-            points_redeemed: pointsRedeemed,
-            points_discount_amount: pointsDiscount,
-            wallet_amount_used: walletUsed,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
+            created_at: nowIso,
+            updated_at: nowIso
         };
 
         // 10. Prepare Order Items Records
@@ -483,19 +329,17 @@ export async function handleCheckoutCreateOrder(req, res) {
             quantity: item.quantity,
             unit_price: item.unit_price,
             line_total: item.line_total,
-            total_price: item.line_total,
             size: item.size,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
+            created_at: nowIso
         }));
 
-        // 11. Insert order and order_items with server admin client (privileged, bypasses client RLS securely)
+        // 11. Insert order and order_items with server admin client (release promo reservation if insert fails)
         try {
             await dbInsert('orders', orderPayload, { useAdmin: true });
         } catch (orderInsertErr) {
             console.error('[Checkout API] Orders insert error:', orderInsertErr.message);
-            // If in test mode without Supabase connection, proceed to test payment
             if (process.env.NODE_ENV !== 'test') {
+                await releasePromoUsage({ orderId: internalOrderId });
                 return res.status(500).json({
                     success: false,
                     error: 'Unable to create your order right now. Please try again.'
@@ -508,6 +352,7 @@ export async function handleCheckoutCreateOrder(req, res) {
         } catch (itemsInsertErr) {
             console.error('[Checkout API] Order_items insert error:', itemsInsertErr.message);
             if (process.env.NODE_ENV !== 'test') {
+                await releasePromoUsage({ orderId: internalOrderId });
                 return res.status(500).json({
                     success: false,
                     error: 'Unable to save order items right now. Please try again.'
@@ -536,7 +381,7 @@ export async function handleCheckoutCreateOrder(req, res) {
         }
 
         // 13. Payment Handling
-        // If COD: order is confirmed immediately without gateway
+        // If COD: order is confirmed immediately without gateway; promo stays 'reserved' until delivered
         if (paymentMethod === 'cod') {
             return res.status(201).json({
                 success: true,
@@ -545,6 +390,13 @@ export async function handleCheckoutCreateOrder(req, res) {
                 order_number: orderNumber,
                 order_status: 'confirmed',
                 payment_status: 'pending',
+                subtotal: serverSubtotal,
+                discount_amount: promoDiscount,
+                promo_code_id: promoResult?.promo?.id || null,
+                promo_code: promoResult?.promo?.code || null,
+                is_free_shipping: isFreeShipping,
+                shipping_charge: serverShipping,
+                cod_charge: serverCodCharge,
                 grand_total: finalGrandTotal,
                 currency: 'INR',
                 customer: {
@@ -563,15 +415,20 @@ export async function handleCheckoutCreateOrder(req, res) {
         // If Razorpay (Online payment):
         const amountInPaise = Math.round(finalGrandTotal * 100);
 
-        // If order total is 0 (100% covered by wallet/points)
+        // If order total is 0 (100% covered by promo/wallet/points)
         if (amountInPaise === 0) {
             try {
                 await dbUpdate('orders', 'id', internalOrderId, {
                     payment_status: 'paid',
                     order_status: 'processing',
+                    paid_at: new Date().toISOString(),
                     updated_at: new Date().toISOString()
                 }, { useAdmin: true });
             } catch (_) {}
+
+            if (promoResult?.promo) {
+                await redeemPromoUsage({ orderId: internalOrderId });
+            }
 
             return res.status(201).json({
                 success: true,
@@ -581,6 +438,12 @@ export async function handleCheckoutCreateOrder(req, res) {
                 order_number: orderNumber,
                 order_status: 'processing',
                 payment_status: 'paid',
+                subtotal: serverSubtotal,
+                discount_amount: promoDiscount,
+                promo_code_id: promoResult?.promo?.id || null,
+                promo_code: promoResult?.promo?.code || null,
+                is_free_shipping: isFreeShipping,
+                shipping_charge: serverShipping,
                 grand_total: 0,
                 currency: 'INR'
             });
@@ -602,6 +465,9 @@ export async function handleCheckoutCreateOrder(req, res) {
             });
         } catch (rzpErr) {
             console.error('[Checkout API] Razorpay order creation failed:', rzpErr.message);
+            if (promoResult?.promo) {
+                await releasePromoUsage({ orderId: internalOrderId });
+            }
             return res.status(rzpErr.statusCode || 500).json({
                 success: false,
                 error: rzpErr.message || 'Unable to initiate payment with payment gateway.'
@@ -624,6 +490,13 @@ export async function handleCheckoutCreateOrder(req, res) {
             razorpay_order_id: rzpOrder.id,
             key_id: getRazorpayCredentials().keyId || (process.env.NODE_ENV === 'test' ? 'rzp_test_mock_id' : ''),
             amount: amountInPaise,
+            subtotal: serverSubtotal,
+            discount_amount: promoDiscount,
+            promo_code_id: promoResult?.promo?.id || null,
+            promo_code: promoResult?.promo?.code || null,
+            is_free_shipping: isFreeShipping,
+            shipping_charge: serverShipping,
+            grand_total: finalGrandTotal,
             currency: 'INR',
             customer: {
                 name,
@@ -686,8 +559,9 @@ export async function handleCheckoutVerifyPayment(req, res) {
             console.warn('[Checkout Verify] Order query notice:', e.message);
         }
 
-        // 3. Idempotency Check: if order is already paid, return existing success
+        // 3. Idempotency Check: if order is already paid, ensure promo is redeemed and return existing success
         if (order && (order.payment_status === 'paid' || order.payment_status === 'completed')) {
+            await redeemPromoUsage({ orderId: internalOrderId });
             return res.status(200).json({
                 success: true,
                 verified: true,
@@ -722,17 +596,22 @@ export async function handleCheckoutVerifyPayment(req, res) {
         }
 
         // 5. Update order record in database with paid status and payment reference
+        const paidAtIso = new Date().toISOString();
         try {
             await dbUpdate('orders', 'id', internalOrderId, {
                 payment_status: 'paid',
                 order_status: 'processing',
                 razorpay_payment_id: razorpayPaymentId,
                 razorpay_signature: razorpaySignature,
-                updated_at: new Date().toISOString()
+                paid_at: paidAtIso,
+                updated_at: paidAtIso
             }, { useAdmin: true });
         } catch (updateErr) {
             console.warn('[Checkout Verify] Order status update notice:', updateErr.message);
         }
+
+        // 6. Mark reserved promo usage as redeemed (idempotent)
+        await redeemPromoUsage({ orderId: internalOrderId });
 
         return res.status(200).json({
             success: true,
@@ -750,6 +629,75 @@ export async function handleCheckoutVerifyPayment(req, res) {
             success: false,
             verified: false,
             error: err.message || 'Internal server error verifying payment.'
+        });
+    }
+}
+
+/**
+ * POST /api/orders/payment-failed
+ * Safely release a reserved promo code when Razorpay checkout fails or is abandoned,
+ * strictly guarded so paid/confirmed orders cannot have their promo released.
+ */
+export async function handleCheckoutPaymentFailed(req, res) {
+    try {
+        const body = req.body || {};
+        const internalOrderId = body.internal_order_id || body.order_id;
+        if (!internalOrderId) {
+            return res.status(400).json({
+                success: false,
+                error: 'Order ID is required.'
+            });
+        }
+
+        let order = null;
+        try {
+            const rows = await dbQuery('orders', `id=eq.${encodeURIComponent(internalOrderId)}&limit=1`, { useAdmin: true });
+            if (Array.isArray(rows) && rows.length > 0) order = rows[0];
+        } catch (e) {
+            console.warn('[Checkout Payment Failed] Order lookup notice:', e.message);
+        }
+
+        if (order && (order.payment_status === 'paid' || order.payment_status === 'completed')) {
+            return res.status(409).json({
+                success: false,
+                error: 'Cannot release promo usage for an already paid order.'
+            });
+        }
+
+        if (order && body.razorpay_order_id && order.razorpay_order_id &&
+            String(order.razorpay_order_id) !== String(body.razorpay_order_id)) {
+            return res.status(400).json({
+                success: false,
+                error: 'Mismatched Razorpay order reference.'
+            });
+        }
+
+        const releaseRes = await releasePromoUsage({ orderId: internalOrderId });
+
+        if (order) {
+            const nowIso = new Date().toISOString();
+            const targetOrderStatus = body.mark_cancelled ? 'cancelled' : (order.order_status || 'pending');
+            try {
+                await dbUpdate('orders', 'id', internalOrderId, {
+                    payment_status: 'failed',
+                    order_status: targetOrderStatus,
+                    updated_at: nowIso
+                }, { useAdmin: true });
+            } catch (e) {
+                console.warn('[Checkout Payment Failed] Order update notice:', e.message);
+            }
+        }
+
+        return res.status(200).json({
+            success: true,
+            order_id: internalOrderId,
+            promo_released: Boolean(releaseRes?.released)
+        });
+    } catch (err) {
+        console.error('[Checkout Payment Failed Error]:', err);
+        return res.status(500).json({
+            success: false,
+            error: err.message || 'Unable to process payment failure notification.'
         });
     }
 }

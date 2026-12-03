@@ -41,6 +41,10 @@
       "destination": "/api/public.js"
     },
     {
+      "source": "/api/promos/:path*",
+      "destination": "/api/promos.js"
+    },
+    {
       "source": "/api/wallet/:path*",
       "destination": "/api/wallet.js"
     },
