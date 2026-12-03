@@ -15,6 +15,7 @@ import {
     dbDelete, 
     hasServerAdminCredential 
 } from './supabase-client.js';
+import { redeemPromoUsage, releasePromoUsage } from './promo-codes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2078,7 +2079,35 @@ export async function handleUpdateOrderStatus(req, res) {
         });
 
         try {
-            await dbUpdate('orders', 'order_number', id, { order_status: newStatus, updated_at: new Date().toISOString() }, { useAdmin: true });
+            let resolvedOrderId = id;
+            let matchedByNumber = false;
+            try {
+                const byNum = await dbQuery('orders', `order_number=eq.${encodeURIComponent(id)}&limit=1`, { useAdmin: true });
+                if (Array.isArray(byNum) && byNum.length > 0) {
+                    resolvedOrderId = byNum[0].id;
+                    matchedByNumber = true;
+                } else {
+                    const byId = await dbQuery('orders', `id=eq.${encodeURIComponent(id)}&limit=1`, { useAdmin: true });
+                    if (Array.isArray(byId) && byId.length > 0) {
+                        resolvedOrderId = byId[0].id;
+                    }
+                }
+            } catch (_) {}
+
+            await dbUpdate(
+                'orders',
+                matchedByNumber ? 'order_number' : 'id',
+                matchedByNumber ? id : resolvedOrderId,
+                { order_status: newStatus, updated_at: new Date().toISOString() },
+                { useAdmin: true }
+            );
+
+            const normalizedStatus = String(newStatus || '').trim().toLowerCase();
+            if (normalizedStatus === 'delivered') {
+                await redeemPromoUsage({ orderId: resolvedOrderId });
+            } else if (normalizedStatus === 'cancelled' || normalizedStatus === 'failed') {
+                await releasePromoUsage({ orderId: resolvedOrderId });
+            }
         } catch (e) {}
 
         return res.json({

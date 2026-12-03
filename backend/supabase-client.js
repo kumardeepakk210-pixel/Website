@@ -305,7 +305,23 @@ export const tableColumnsCache = {
         'subtotal', 'discount', 'shipping_charge', 'tax', 'grand_total', 'currency',
         'payment_method', 'payment_status', 'order_status',
         'razorpay_order_id', 'razorpay_payment_id', 'razorpay_signature',
-        'created_at', 'updated_at'
+        'promo_code_id', 'promo_code', 'promo_discount_amount',
+        'paid_at', 'created_at', 'updated_at'
+    ]),
+    promo_codes: new Set([
+        'id', 'code', 'description', 'visibility', 'scope', 'occasion_slug',
+        'eligible_categories', 'eligible_product_codes', 'eligible_collection',
+        'discount_type', 'discount_value', 'maximum_discount', 'minimum_order_value',
+        'first_order_only', 'start_date', 'end_date', 'usage_limit', 'per_customer_limit',
+        'is_active', 'created_at', 'updated_at'
+    ]),
+    promo_code_invites: new Set([
+        'id', 'promo_code_id', 'customer_id', 'invited_at', 'revoked_at'
+    ]),
+    promo_code_usages: new Set([
+        'id', 'promo_code_id', 'customer_id', 'order_id', 'promo_code',
+        'customer_email', 'customer_phone', 'discount_amount', 'status',
+        'reserved_at', 'redeemed_at', 'released_at'
     ]),
     order_items: new Set([
         'id', 'order_id', 'inventory_id', 'product_code', 'product_name',
