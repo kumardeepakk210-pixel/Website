@@ -584,23 +584,59 @@ function applyCouponCodeDirectly(code, context = 'checkout') {
     applyWishriteCoupon(targetContext, code);
 }
 
+function renderCartRecommendations() {
+    if (typeof renderDiscoveryRecommendations !== 'function') return;
+    const hasItems = Array.isArray(cart) && cart.length > 0;
+    const excludeIds = [];
+    if (hasItems) {
+        cart.forEach(item => {
+            if (!item) return;
+            if (item.id) excludeIds.push(item.id);
+            if (item.productCode) excludeIds.push(item.productCode);
+            if (item.slug) excludeIds.push(item.slug);
+        });
+    }
+
+    renderDiscoveryRecommendations({
+        sectionId: 'cart-recommendations',
+        gridId: 'cart-recommendations-grid',
+        headingId: 'cart-rec-heading',
+        heading: hasItems ? 'Complete Your Look' : 'Discover Your Next Favourite',
+        subtitle: hasItems
+            ? 'Beautiful pieces that pair perfectly with your selection.'
+            : 'Explore our most-loved sterling silver pieces.',
+        excludeIds,
+        limit: hasItems ? 4 : 8,
+        allowOutOfStockFallback: !hasItems
+    });
+}
+window.renderCartRecommendations = renderCartRecommendations;
+
 function renderCart() {
     const container = document.getElementById('cart-items-container');
     const summary = document.getElementById('cart-summary');
     if (!container) return;
 
+    const cartWrapper = container.closest('.cart-container');
+
     if (cart.length === 0) {
+        if (cartWrapper) cartWrapper.classList.remove('has-items');
         container.innerHTML = `
-                <div class="cart-empty">
-                    <svg viewBox="0 0 24 24" width="48" height="48" stroke="var(--wr-primary)" fill="none" stroke-width="1.5"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
-                    <p style="margin-top:16px;font-size:1.1rem;color:var(--wr-text);">Your shopping bag is empty.</p>
-                    <p style="color:var(--wr-text-muted);font-size:0.9rem;margin-bottom:24px;">Discover pure 925 sterling silver treasures to adorn your collection.</p>
-                    <button class="btn btn-primary" onclick="navigateTo('shop')">Explore Jewellery</button>
+                <div class="cart-empty wr-empty-state-card">
+                    <div class="wr-empty-icon-badge" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="32" height="32" stroke="currentColor" fill="none" stroke-width="1.6"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" stroke-linecap="round" stroke-linejoin="round"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+                    </div>
+                    <h2>Your shopping bag is waiting.</h2>
+                    <p>Discover beautiful 925 sterling silver jewellery for your everyday moments.</p>
+                    <button type="button" class="btn wr-discovery-btn" onclick="navigateTo('shop')">Explore Jewellery</button>
                 </div>
             `;
         if (summary) summary.style.display = 'none';
+        renderCartRecommendations();
         return;
     }
+
+    if (cartWrapper) cartWrapper.classList.add('has-items');
 
     container.innerHTML = cart.map(item => {
         const imgSrc = item.images?.[0]?.url || item.image;
@@ -706,6 +742,8 @@ function renderCart() {
                 </div>
             `;
     }
+
+    renderCartRecommendations();
 }
 
 let checkoutPincodeVerified = false;

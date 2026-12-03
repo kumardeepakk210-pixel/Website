@@ -26,8 +26,8 @@
     <link rel="stylesheet" href="/css/base.css?v=20261011-v3">
     <link rel="stylesheet" href="/css/components.css?v=20261011-v3">
     <link rel="stylesheet" href="/css/layout.css?v=20261011-v3">
-    <link rel="stylesheet" href="/css/pages.css?v=20261015-hero1">
-    <link rel="stylesheet" href="/css/responsive.css?v=20261015-hero1">
+    <link rel="stylesheet" href="/css/pages.css?v=20261203-discovery1">
+    <link rel="stylesheet" href="/css/responsive.css?v=20261203-discovery1">
     <link rel="stylesheet" href="/css/home-premium.css?v=20261011-v3">
     <link rel="stylesheet" href="/css/creator.css?v=20261025-v1">
 
@@ -1350,16 +1350,24 @@
         <div id="product-view" style="display: none;"></div>
 
         <!-- ═══ CART VIEW ═══ -->
-        <div id="cart-view" style="display: none;">
-            <div class="shop-hero">
+        <div id="cart-view" class="wr-discovery-page" style="display: none;">
+            <div class="shop-hero wr-discovery-hero">
                 <h1>Shopping Cart</h1>
                 <p>Review your selected pieces.</p>
             </div>
             <div class="cart-container">
                 <div id="cart-items-container">
-                    <div class="cart-empty">
-                        <p>Your cart is currently empty.</p>
-                        <button class="btn btn-secondary" onclick="navigateTo('shop')">Continue Shopping</button>
+                    <div class="cart-empty wr-empty-state-card">
+                        <div class="wr-empty-icon-badge" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" width="32" height="32" stroke="currentColor" fill="none" stroke-width="1.6">
+                                <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" stroke-linecap="round" stroke-linejoin="round" />
+                                <line x1="3" y1="6" x2="21" y2="6" />
+                                <path d="M16 10a4 4 0 0 1-8 0" />
+                            </svg>
+                        </div>
+                        <h2>Your shopping bag is waiting.</h2>
+                        <p>Discover beautiful 925 sterling silver jewellery for your everyday moments.</p>
+                        <button type="button" class="btn wr-discovery-btn" onclick="navigateTo('shop')">Explore Jewellery</button>
                     </div>
                 </div>
                 <div class="cart-summary" id="cart-summary" style="display: none;">
@@ -1369,16 +1377,19 @@
                         Checkout</button>
                 </div>
             </div>
+            <section id="cart-recommendations" class="wr-recommendations-section" aria-labelledby="cart-rec-heading"></section>
         </div>
 
         <!-- ═══ WISHLIST VIEW ═══ -->
-        <div id="wishlist-view" style="display: none;">
-            <div class="shop-hero">
+        <div id="wishlist-view" class="wr-discovery-page" style="display: none;">
+            <div class="shop-hero wr-discovery-hero">
                 <h1>My Wishlist</h1>
                 <p>Pieces you've saved for later.</p>
             </div>
-            <div class="product-grid" id="wishlist-grid-container"
-                style="padding:var(--space-8) var(--container-padding);"></div>
+            <div class="wr-wishlist-shell">
+                <div class="product-grid" id="wishlist-grid-container"></div>
+            </div>
+            <section id="wishlist-recommendations" class="wr-recommendations-section" aria-labelledby="wishlist-rec-heading"></section>
         </div>
 
         <!-- ═══ ABOUT VIEW ═══ -->
@@ -3122,10 +3133,10 @@
     <script src="/js/auth.js?v=20261003-v1"></script>
     <script src="/js/shipping.js?v=20261003-v1"></script>
     <script src="/js/images.js?v=20261003-v1"></script>
-    <script src="/js/products.js?v=20261003-v1"></script>
+    <script src="/js/products.js?v=20261203-discovery1"></script>
     <script src="/js/coupons.js?v=20261003-v1"></script>
-    <script src="/js/cart.js?v=20261003-v1"></script>
-    <script src="/js/wishlist.js?v=20261003-v1"></script>
+    <script src="/js/cart.js?v=20261203-discovery1"></script>
+    <script src="/js/wishlist.js?v=20261203-discovery1"></script>
     <script src="/js/search.js?v=20261003-v1"></script>
     <script src="/js/ui.js?v=20261003-v1"></script>
     <script src="/js/seo.js?v=20261003-v1"></script>
@@ -3134,7 +3145,7 @@
     <script src="/js/wallet-rewards.js"></script>
     <script src="/js/attribution.js?v=20261025-v1"></script>
     <script src="/js/creator-program.js?v=20261109-v1"></script>
-    <script src="/js/app.js?v=20261031-v1"></script>
+    <script src="/js/app.js?v=20261203-discovery1"></script>
 
 </body>
 
