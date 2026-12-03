@@ -468,6 +468,10 @@ window.addEventListener('wishrite:productsLoaded', (e) => {
         renderBestSellersPage();
     } else if (current === 'kids') {
         renderKidsPage();
+    } else if (current === 'wishlist') {
+        if (typeof renderWishlist === 'function') renderWishlist();
+    } else if (current === 'cart') {
+        if (typeof renderCartRecommendations === 'function') renderCartRecommendations();
     }
 });
 

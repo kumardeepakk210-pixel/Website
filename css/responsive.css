@@ -1283,4 +1283,30 @@
     }
 }
 
+/* ── Wishlist & Shopping Cart Discovery Responsive Rules ── */
+@media (max-width: 991px) {
+    #cart-view .cart-container.has-items {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 20px;
+    }
+}
+
+@media (max-width: 767px) {
+    #cart-view .cart-container.has-items #cart-items-container {
+        padding: 4px 16px;
+        border-radius: 14px;
+    }
+
+    #cart-view .cart-container.has-items .cart-summary {
+        padding: 18px 16px;
+        border-radius: 14px;
+    }
+
+    #cart-view .cart-empty.wr-empty-state-card,
+    #wishlist-view .cart-empty.wr-empty-state-card {
+        padding: 26px 20px;
+        border-radius: 14px;
+    }
+}
+
 

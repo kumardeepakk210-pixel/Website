@@ -613,6 +613,10 @@ const productsService = {
                             .catch(() => {});
                     });
                 }
+                // Mark loading complete before notifying UI listeners so renderProductsToContainer renders real cards instead of skeletons
+                this.isLoading = false;
+                this.loadPromise = null;
+
                 // Automatically update waiting UI sections across pages
                 try {
                     window.dispatchEvent(new CustomEvent('wishrite:productsLoaded', { detail: { products: mapped } }));
@@ -866,8 +870,170 @@ const productsService = {
     }
 };
 
+/**
+ * Reusable product discovery recommendations for Wishlist & Shopping Cart.
+ * Primary: Best Sellers -> Fallback: New Arrivals -> Other eligible silver products.
+ * Avoids duplicates, inactive products, non-silver items, and excluded items.
+ */
+function getDiscoveryRecommendations(options = {}) {
+    const {
+        excludeIds = [],
+        limit = 4,
+        allowOutOfStockFallback = false
+    } = options;
+
+    const db = (typeof window !== 'undefined' && Array.isArray(window.productsDB) && window.productsDB.length > 0)
+        ? window.productsDB
+        : (Array.isArray(productsDB) ? productsDB : []);
+
+    if (!db.length) return [];
+
+    const excludeSet = new Set();
+    if (excludeIds) {
+        for (const id of excludeIds) {
+            if (id !== null && id !== undefined && String(id).trim() !== '') {
+                excludeSet.add(String(id).trim().toLowerCase());
+            }
+        }
+    }
+
+    const isExcluded = (p) => {
+        if (!p) return true;
+        const keys = [p.id, p.productCode, p.sku, p.slug, p.product_slug];
+        return keys.some(k => k !== null && k !== undefined && excludeSet.has(String(k).trim().toLowerCase()));
+    };
+
+    const hasValidImage = (p) => {
+        const primaryUrl = Array.isArray(p.images) && p.images[0]?.url ? p.images[0].url : p.image;
+        if (typeof primaryUrl === 'string' && primaryUrl.trim() && !primaryUrl.startsWith('data:image/svg')) {
+            return true;
+        }
+        return typeof getRelatableImageUrl === 'function' && Boolean(getRelatableImageUrl(p, p.category || 'Jewellery'));
+    };
+
+    const isEligible = (p, strictInStock) => {
+        if (!p) return false;
+        if (p.status && p.status !== 'Active') return false;
+        if (p.isPublished === false) return false;
+        if (!isSilverJewelleryProduct(p)) return false;
+        if (isExcluded(p)) return false;
+        if (strictInStock && Number(p.stockQuantity || 0) <= 0) return false;
+        return hasValidImage(p);
+    };
+
+    const selected = [];
+    const seenKeys = new Set();
+
+    const appendFrom = (list, strictInStock) => {
+        if (!Array.isArray(list)) return;
+        for (const p of list) {
+            if (selected.length >= limit) break;
+            if (!isEligible(p, strictInStock)) continue;
+            const dedupeKey = String(p.id || p.productCode || p.slug || '').toLowerCase();
+            if (!dedupeKey || seenKeys.has(dedupeKey)) continue;
+            seenKeys.add(dedupeKey);
+            selected.push(p);
+        }
+    };
+
+    const bestSellers = productsService.getBestSellers(0);
+    const newArrivals = productsService.getNewArrivals(0);
+
+    appendFrom(bestSellers, true);
+    if (selected.length < limit) appendFrom(newArrivals, true);
+    if (selected.length < limit) appendFrom(db, true);
+
+    if (allowOutOfStockFallback && selected.length < limit) {
+        appendFrom(bestSellers, false);
+        if (selected.length < limit) appendFrom(newArrivals, false);
+        if (selected.length < limit) appendFrom(db, false);
+    }
+
+    return selected.slice(0, limit);
+}
+
+/**
+ * Render a standalone recommendation section into a dedicated section container
+ * outside cart-items-container / wishlist-grid-container.
+ */
+function renderDiscoveryRecommendations({
+    sectionId,
+    gridId,
+    headingId,
+    heading,
+    subtitle,
+    excludeIds = [],
+    limit = 4,
+    allowOutOfStockFallback = false
+}) {
+    const section = document.getElementById(sectionId);
+    if (!section) return [];
+
+    const db = (typeof window !== 'undefined' && Array.isArray(window.productsDB) && window.productsDB.length > 0)
+        ? window.productsDB
+        : (Array.isArray(productsDB) ? productsDB : []);
+
+    const isLoading = Boolean(typeof productsService !== 'undefined' && productsService.isLoading && !db.length);
+    const recommendations = db.length
+        ? getDiscoveryRecommendations({ excludeIds, limit, allowOutOfStockFallback })
+        : [];
+
+    if (!isLoading && recommendations.length === 0) {
+        section.innerHTML = '';
+        section.hidden = true;
+        return [];
+    }
+
+    section.hidden = false;
+    const esc = (typeof escapeWishriteHtml === 'function')
+        ? escapeWishriteHtml
+        : (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+    section.innerHTML = `
+        <div class="wr-recommendations-inner">
+            <div class="wr-recommendations-header">
+                <h2 class="wr-recommendations-heading" id="${esc(headingId)}">${esc(heading)}</h2>
+                <p class="wr-recommendations-subtitle">${esc(subtitle)}</p>
+            </div>
+            <div class="product-grid wr-discovery-grid" id="${esc(gridId)}"></div>
+        </div>
+    `;
+
+    if (isLoading) {
+        renderProductLoadingSkeletons(gridId, Math.min(limit, 4));
+        return [];
+    }
+
+    renderProductsToContainer(recommendations, gridId);
+
+    // Lazily upgrade card images if Supabase Storage resolution completes asynchronously
+    if (typeof resolveProductImages === 'function') {
+        recommendations.forEach((p) => {
+            if (!p || !p.productCode) return;
+            const prevUrl = p.images?.[0]?.url || p.image || '';
+            resolveProductImages(p).then((images) => {
+                if (Array.isArray(images) && images.length > 0 && images[0]?.url && images[0].url !== prevUrl) {
+                    p.images = images;
+                    p.image = images[0].url;
+                    p.image_url = images[0].url;
+                    const grid = document.getElementById(gridId);
+                    if (!grid) return;
+                    const imgEl = grid.querySelector(`.product-card-image[data-product-code="${p.productCode}"] > img:not(.img-secondary)`);
+                    if (imgEl) {
+                        imgEl.src = images[0].url;
+                    }
+                }
+            }).catch(() => {});
+        });
+    }
+
+    return recommendations;
+}
+
 // Global backward-compatible bridge
 window.productsService = productsService;
+window.getDiscoveryRecommendations = getDiscoveryRecommendations;
+window.renderDiscoveryRecommendations = renderDiscoveryRecommendations;
 window.loadProductsFromInventory = () => productsService.ensureLoaded();
 window.getProductBySlug = (slug) => productsService.getProductBySlug(slug);
 window.getProductById = (id) => productsService.getProductById(id);
@@ -1314,7 +1480,7 @@ function renderProductsToContainer(products, containerId) {
     const container = document.getElementById(containerId);
     if (!container) return;
 
-    if (productsService.isLoading) {
+    if (productsService.isLoading && (!products || !products.length)) {
         renderProductLoadingSkeletons(containerId, 8);
         return;
     }
