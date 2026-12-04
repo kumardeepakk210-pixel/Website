@@ -15,6 +15,11 @@ module.exports = async function handler(req, res) {
     try {
         req.headers = req.headers || {};
         req.body = req.body || {};
+        if (typeof req.body === 'string' && req.body.trim()) {
+            try {
+                req.body = JSON.parse(req.body);
+            } catch (_) {}
+        }
         req.query = req.query || {};
         req.params = req.params || {};
 
@@ -22,16 +27,26 @@ module.exports = async function handler(req, res) {
 
         const rawUrl = req.url || '';
         const pathname = rawUrl.split('?')[0];
-        const subPath = pathname.replace(/^\/api\/wallet/, '').replace(/\/$/, '') || '/';
+        const normalizedPath = pathname.replace(/\/$/, '') || '/';
+        const routeHint = String(req.query?.__route || '').replace(/^\/+|\/+$/g, '').toLowerCase();
+        const subPath = normalizedPath.replace(/^\/api\/wallet/, '') || '/';
         const method = (req.method || 'GET').toUpperCase();
 
-        // 1. Create Wallet Topup Order: POST /api/wallet/create-order or /api/wallet/topup-order
-        if ((subPath === '/create-order' || subPath === '/topup-order' || subPath === '/create') && method === 'POST') {
+        // 1. Create Wallet Topup Order: POST /api/wallet/create-order, /api/wallet/topup-order, or /api/wallet-topup-order
+        if (
+            (subPath === '/create-order' || subPath === '/topup-order' || subPath === '/create' ||
+             normalizedPath === '/api/wallet-topup-order' || routeHint === 'wallet-topup-order') &&
+            method === 'POST'
+        ) {
             return await wallet.handleWalletCreateOrder(req, res);
         }
 
-        // 2. Verify Wallet Topup Payment: POST /api/wallet/verify-payment or /api/wallet/verify
-        if ((subPath === '/verify-payment' || subPath === '/verify') && method === 'POST') {
+        // 2. Verify Wallet Topup Payment: POST /api/wallet/verify-payment, /api/wallet/verify, or /api/verify-wallet-topup
+        if (
+            (subPath === '/verify-payment' || subPath === '/verify' ||
+             normalizedPath === '/api/verify-wallet-topup' || routeHint === 'verify-wallet-topup') &&
+            method === 'POST'
+        ) {
             return await wallet.handleWalletVerifyPayment(req, res);
         }
 

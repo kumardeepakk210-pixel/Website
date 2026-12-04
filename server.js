@@ -79,7 +79,16 @@ const server = http.createServer(async (req, res) => {
 
     // 1. Handle API Routes under /api/
     if (pathname.startsWith('/api/')) {
-        const routeName = pathname.replace(/^\/api\//, '').split('?')[0].split('/')[0];
+        const routeAliases = {
+            'occasion-settings': 'public',
+            'pincode': 'public',
+            'customer-phone': 'public',
+            'upload-image': 'public',
+            'wallet-topup-order': 'wallet',
+            'verify-wallet-topup': 'wallet'
+        };
+        const rawRouteName = pathname.replace(/^\/api\//, '').split('?')[0].split('/')[0];
+        const routeName = routeAliases[rawRouteName] || rawRouteName;
         const apiFilePath = path.join(ROOT_DIR, 'api', `${routeName}.js`);
 
         if (fs.existsSync(apiFilePath)) {
