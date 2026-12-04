@@ -111,7 +111,12 @@
                 return emptyWithError(msg, response.status >= 500 || Boolean(data?.serviceUnavailable));
             }
 
-            const promos = Array.isArray(data.promos) ? data.promos : [];
+            const rawPromos = Array.isArray(data.promos) ? data.promos : [];
+            const promos = rawPromos.filter(p =>
+                p &&
+                p.show_in_storefront === true &&
+                (p.visibility === 'public' || p.is_invite_only === true)
+            );
             const list = promos.slice();
             list.serviceUnavailable = false;
             list.error = null;

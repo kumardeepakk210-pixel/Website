@@ -309,7 +309,7 @@ export const tableColumnsCache = {
         'paid_at', 'created_at', 'updated_at'
     ]),
     promo_codes: new Set([
-        'id', 'code', 'description', 'visibility', 'scope', 'occasion_slug',
+        'id', 'code', 'description', 'visibility', 'show_in_storefront', 'scope', 'occasion_slug',
         'eligible_categories', 'eligible_product_codes', 'eligible_collection',
         'discount_type', 'discount_value', 'maximum_discount', 'minimum_order_value',
         'first_order_only', 'start_date', 'end_date', 'usage_limit', 'per_customer_limit',

@@ -128,6 +128,7 @@ function makeFakeDb() {
                     code: 'SILVER10',
                     description: '10% off silver jewellery up to ₹300',
                     visibility: 'public',
+                    show_in_storefront: true,
                     scope: 'jewellery',
                     occasion_slug: null,
                     eligible_categories: null,
@@ -197,6 +198,7 @@ function makeFakeDb() {
                     code: 'VIPONLY20',
                     description: 'Exclusive VIP 20% off',
                     visibility: 'invite_only',
+                    show_in_storefront: true,
                     scope: 'all',
                     discount_type: 'percentage',
                     discount_value: 20,
@@ -349,6 +351,7 @@ function makeFakeDb() {
                     code: 'SHIPZERO',
                     description: 'Free shipping',
                     visibility: 'public',
+                    show_in_storefront: true,
                     scope: 'all',
                     discount_type: 'free_shipping',
                     discount_value: 0,
@@ -358,6 +361,41 @@ function makeFakeDb() {
                     end_date: new Date(now + 10 * dayMs).toISOString(),
                     usage_limit: 50,
                     per_customer_limit: 5,
+                    is_active: true
+                },
+                {
+                    id: 'promo-hidden-public',
+                    code: 'BINJARATECH',
+                    description: 'Hidden partner 20% discount',
+                    visibility: 'public',
+                    show_in_storefront: false,
+                    scope: 'all',
+                    discount_type: 'percentage',
+                    discount_value: 20,
+                    maximum_discount: null,
+                    minimum_order_value: 0,
+                    first_order_only: false,
+                    start_date: new Date(now - dayMs).toISOString(),
+                    end_date: new Date(now + 10 * dayMs).toISOString(),
+                    usage_limit: null,
+                    per_customer_limit: 2,
+                    is_active: true
+                },
+                {
+                    id: 'promo-hidden-min',
+                    code: 'SECRETMIN',
+                    description: 'Hidden with min ₹3000',
+                    visibility: 'public',
+                    show_in_storefront: false,
+                    scope: 'all',
+                    discount_type: 'fixed',
+                    discount_value: 500,
+                    minimum_order_value: 3000,
+                    first_order_only: false,
+                    start_date: new Date(now - dayMs).toISOString(),
+                    end_date: new Date(now + 10 * dayMs).toISOString(),
+                    usage_limit: 5,
+                    per_customer_limit: 1,
                     is_active: true
                 }
             ],
@@ -1144,10 +1182,64 @@ describe('WishRite Dynamic Promo Code System V1 — Phase 1 Suite', () => {
         const checkoutJs = fs.readFileSync(path.join(__dirname, '../backend/checkout.js'), 'utf8');
         const pagesCss = fs.readFileSync(path.join(__dirname, '../css/pages.css'), 'utf8');
 
-        for (const forbidden of ['WELCOME10', 'SALE10', 'SALE15', 'WISHRITE10', 'FREESHIP', 'SYSTEM_COUPONS']) {
+        for (const forbidden of ['WELCOME10', 'SALE10', 'SALE15', 'WISHRITE10', 'FREESHIP', 'SYSTEM_COUPONS', 'BINJARATECH']) {
             assert.ok(!couponsJs.includes(forbidden), `js/coupons.js must not contain ${forbidden}`);
             assert.ok(!checkoutJs.includes(forbidden), `backend/checkout.js must not contain ${forbidden}`);
         }
+        const cartJs = fs.readFileSync(path.join(__dirname, '../js/cart.js'), 'utf8');
+        const promoEngineJs = fs.readFileSync(path.join(__dirname, '../backend/promo-codes.js'), 'utf8');
+        assert.ok(!cartJs.includes('BINJARATECH'), 'js/cart.js must not hardcode BINJARATECH');
+        assert.ok(!promoEngineJs.includes('BINJARATECH'), 'backend/promo-codes.js must not hardcode BINJARATECH');
         assert.ok(pagesCss.includes('@media (max-width: 575.98px)') && pagesCss.includes('.wishrite-offer-card'));
+    });
+
+    test('32. Hidden public promo (visibility=public, show_in_storefront=false): never listed, but manually redeemable by guest and logged-in shoppers with full rule enforcement', async () => {
+        // Never listed in /api/promos/available for guests or logged-in users
+        const guestAvail = await makeRequest(server, { path: '/api/promos/available', method: 'GET' });
+        assert.equal(guestAvail.statusCode, 200);
+        const guestCodes = guestAvail.data.promos.map(p => p.code);
+        assert.ok(!guestCodes.includes('BINJARATECH'), 'Hidden promo must not appear in guest listing');
+        assert.ok(!guestCodes.includes('SECRETMIN'), 'Hidden promo must not appear in guest listing');
+        assert.ok(guestCodes.includes('SILVER10'), 'Visible public promo with show_in_storefront=true must appear');
+
+        const authAvail = await makeRequest(server, {
+            path: '/api/promos/available',
+            method: 'GET',
+            headers: { Authorization: 'Bearer tok_vip1' }
+        });
+        assert.equal(authAvail.statusCode, 200);
+        const authCodes = authAvail.data.promos.map(p => p.code);
+        assert.ok(!authCodes.includes('BINJARATECH'), 'Hidden promo must not appear in authenticated listing');
+        assert.ok(authCodes.includes('VIPONLY20'));
+
+        // Guest shopper manually entering BINJARATECH validates and checks out cleanly (20% off ₹2000 = ₹400)
+        const valRes = await makeRequest(server, { path: '/api/promos/validate', method: 'POST' }, {
+            code: 'binjaratech',
+            items: [{ product_code: 'WR-RING-101', qty: 1 }]
+        });
+        assert.equal(valRes.statusCode, 200);
+        assert.equal(valRes.data.valid, true);
+        assert.equal(valRes.data.promo.code, 'BINJARATECH');
+        assert.equal(valRes.data.discount_amount, 400);
+
+        const checkoutRes = await makeRequest(server, { path: '/api/orders/checkout', method: 'POST' }, {
+            customer: customerContact,
+            items: [{ product_code: 'WR-RING-101', qty: 1 }],
+            payment_method: 'cod',
+            promo_code: 'BINJARATECH'
+        });
+        assert.equal(checkoutRes.statusCode, 201);
+        assert.equal(checkoutRes.data.promo_code, 'BINJARATECH');
+        assert.equal(checkoutRes.data.discount_amount, 400);
+        assert.equal(db.tables.promo_code_usages[0].status, 'reserved');
+
+        // Normal rules still apply when show_in_storefront = false (minimum_order_value check on SECRETMIN)
+        const minFail = await makeRequest(server, { path: '/api/promos/validate', method: 'POST' }, {
+            code: 'SECRETMIN',
+            items: [{ product_code: 'WR-RING-101', qty: 1 }] // ₹2000 < ₹3000
+        });
+        assert.equal(minFail.statusCode, 400);
+        assert.equal(minFail.data.valid, false);
+        assert.match(minFail.data.error, /Add ₹1,000 more/i);
     });
 });

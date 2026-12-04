@@ -717,6 +717,7 @@ function sanitizePromoSummary(promo) {
         code: normalizePromoCode(promo.code),
         description: promo.description || '',
         visibility: promo.visibility || 'public',
+        show_in_storefront: Boolean(promo.show_in_storefront),
         scope: promo.scope || 'all',
         occasion_slug: promo.occasion_slug || null,
         eligible_categories: toNormalizedStringArray(promo.eligible_categories),
@@ -916,7 +917,7 @@ export async function getAvailablePromosForRequest({ verifiedContext = null, res
     try {
         const rows = await dbQuery(
             'promo_codes',
-            'is_active=eq.true&order=created_at.desc',
+            'is_active=eq.true&show_in_storefront=eq.true&order=created_at.desc',
             { useAdmin: true }
         );
         promos = Array.isArray(rows) ? rows : [];
@@ -942,6 +943,7 @@ export async function getAvailablePromosForRequest({ verifiedContext = null, res
 
     const visiblePromos = promos.filter(promo => {
         if (!validatePromoStatusAndDates(promo, now).valid) return false;
+        if (promo.show_in_storefront !== true) return false;
         const vis = normalizeText(promo.visibility || 'public');
         if (vis === 'invite_only') {
             return verifiedContext?.isAuthenticated && verifiedContext?.customerId && invitedPromoIds.has(String(promo.id));
