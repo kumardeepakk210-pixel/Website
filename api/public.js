@@ -16,16 +16,38 @@ module.exports = async function handler(req, res) {
     try {
         req.headers = req.headers || {};
         req.body = req.body || {};
+        if (typeof req.body === 'string' && req.body.trim()) {
+            try {
+                req.body = JSON.parse(req.body);
+            } catch (_) {}
+        }
         req.query = req.query || {};
         req.params = req.params || {};
 
         const influencers = await import('../backend/influencers.js');
+        const utilities = await import('../backend/storefront-utilities.js');
         const { dbQuery } = await import('../backend/supabase-client.js');
 
         const rawUrl = req.url || '';
         const pathname = rawUrl.split('?')[0];
-        const subPath = pathname.replace(/^\/api\/public/, '').replace(/\/$/, '') || '/';
+        const routeHint = String(req.query?.__route || '').replace(/^\/+|\/+$/g, '').toLowerCase();
+        const normalizedPath = pathname.replace(/\/$/, '') || '/';
+        const subPath = normalizedPath.replace(/^\/api\/public/, '') || '/';
         const method = (req.method || 'GET').toUpperCase();
+
+        // Consolidated Storefront Utility Routes (occasion-settings, pincode, customer-phone, upload-image)
+        if (routeHint === 'occasion-settings' || normalizedPath === '/api/occasion-settings') {
+            return await utilities.handleOccasionSettings(req, res);
+        }
+        if (routeHint === 'pincode' || normalizedPath === '/api/pincode') {
+            return await utilities.handlePincodeServiceability(req, res);
+        }
+        if (routeHint === 'customer-phone' || normalizedPath === '/api/customer-phone') {
+            return await utilities.handleCustomerPhone(req, res);
+        }
+        if (routeHint === 'upload-image' || normalizedPath === '/api/upload-image') {
+            return await utilities.handleUploadImage(req, res);
+        }
 
         req.params = req.params || {};
 

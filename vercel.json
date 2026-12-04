@@ -41,12 +41,36 @@
       "destination": "/api/public.js"
     },
     {
+      "source": "/api/occasion-settings",
+      "destination": "/api/public.js?__route=occasion-settings"
+    },
+    {
+      "source": "/api/pincode",
+      "destination": "/api/public.js?__route=pincode"
+    },
+    {
+      "source": "/api/customer-phone",
+      "destination": "/api/public.js?__route=customer-phone"
+    },
+    {
+      "source": "/api/upload-image",
+      "destination": "/api/public.js?__route=upload-image"
+    },
+    {
       "source": "/api/promos/:path*",
       "destination": "/api/promos.js"
     },
     {
       "source": "/api/wallet/:path*",
       "destination": "/api/wallet.js"
+    },
+    {
+      "source": "/api/wallet-topup-order",
+      "destination": "/api/wallet.js?__route=wallet-topup-order"
+    },
+    {
+      "source": "/api/verify-wallet-topup",
+      "destination": "/api/wallet.js?__route=verify-wallet-topup"
     },
     {
       "source": "/api/whatsapp/:path*",
